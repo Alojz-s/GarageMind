@@ -33,6 +33,7 @@ from app.services.canary_trap import (
     is_trap_login,
     trigger_canary_in_background,
 )
+from app.services.detection import record_failed_login
 from app.services.login_ip_limit import is_ip_rate_limited, record_login_failure
 from app.services.login_lockout import locked_seconds, register_failed_login, reset_lockout
 from app.services.one_time_passwords import (
@@ -88,10 +89,14 @@ def _reject_login(
     description: str,
     *,
     action: str = "login_failure",
+    track_login: str | None = None,
 ) -> NoReturn:
     record_login_failure(db, _client_ip(request), settings.ip_login_window_minutes)
     db.commit()
     append_entry(None, _client_ip(request), action, description, "failure")
+    if track_login is not None:
+        # Detection (brute force per account); the password is never passed on.
+        record_failed_login(track_login, _client_ip(request))
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, LOGIN_FAILED)
 
 
@@ -211,7 +216,13 @@ def login(
             register_failed_login(
                 user, get_security_settings(db).max_failed_logins, ip=_client_ip(request)
             )
-        _reject_login(request, db, settings, f"Failed login (attempted login: {body.login})")
+        _reject_login(
+            request,
+            db,
+            settings,
+            f"Failed login (attempted login: {body.login})",
+            track_login=body.login,
+        )
 
     reset_lockout(user)
     if password_change_required(user, get_security_settings(db)):
