@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     audit_hmac_key: SecretStr
     audit_field_max_length: int = 1000
 
+    # Separate alerts file (CSV), outside the repository like the audit log.
+    alerts_log_path: Path = ROOT_DIR.parent / "data" / "alerts.log"
+    # Canarytokens webhook secret. Empty = POST /api/webhooks/canarytokens is disabled (404).
+    canary_webhook_secret: SecretStr = SecretStr("")
+
     # Wymagane tylko przez scripts/seed.py.
     admin_initial_password: SecretStr | None = None
     seed_user_password: SecretStr | None = None
