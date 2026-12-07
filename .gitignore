@@ -236,3 +236,6 @@ dist/
 
 # Local files with live Canarytoken keys
 deploy/*.local.ini
+
+# Audit log (local, contains security events)
+/data/
