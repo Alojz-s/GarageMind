@@ -21,6 +21,7 @@ NEW_PASSWORD = "zupelnie-nowe-haslo-po-zmianie"
 LOGIN_FAILED = {"detail": "Incorrect username or password"}
 
 AUDIT_TEST_KEY = "test-only-audit-hmac-key"
+WEBHOOK_TEST_SECRET = "test-only-webhook-secret"
 os.environ["AUDIT_HMAC_KEY"] = AUDIT_TEST_KEY
 
 if not (ROOT_DIR / ".env").exists():
@@ -59,7 +60,12 @@ def audit_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     path = tmp_path / "audit_log.csv"
     monkeypatch.setenv("AUDIT_LOG_PATH", str(path))
     monkeypatch.setenv("AUDIT_HMAC_KEY", AUDIT_TEST_KEY)
+    monkeypatch.setenv("ALERTS_LOG_PATH", str(tmp_path / "alerts.log"))
+    monkeypatch.setenv("CANARY_WEBHOOK_SECRET", WEBHOOK_TEST_SECRET)
     get_settings.cache_clear()
+    from app.services.detection import reset_state
+
+    reset_state()
     yield path
     get_settings.cache_clear()
 
