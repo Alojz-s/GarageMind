@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models import SECURITY_SETTINGS_ID, SecuritySettings, User
+from app.services.audit_log import append_entry
 from app.services.sessions import find_session, is_idle_expired
 
 SESSION_COOKIE = "garagemind_session"
@@ -46,7 +47,12 @@ def get_security_settings(db: Session) -> SecuritySettings:
     return settings
 
 
+def _request_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
 def get_current_user(
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> User:
@@ -59,8 +65,16 @@ def get_current_user(
 
     now = datetime.now(UTC)
     if is_idle_expired(session, get_security_settings(db).idle_timeout_minutes, now):
+        idle_user = db.get(User, session.user_id)
         db.delete(session)
         db.commit()
+        append_entry(
+            idle_user.login if idle_user else None,
+            _request_ip(request),
+            "logout_idle",
+            "Session invalidated after inactivity timeout",
+            "success",
+        )
         raise ApiError(
             status.HTTP_401_UNAUTHORIZED,
             "Session expired due to inactivity",
@@ -100,8 +114,15 @@ def require_full_access(user: CurrentUser, db: Annotated[Session, Depends(get_db
 
 
 def require_permission(name: str) -> Any:
-    def dependency(user: Annotated[User, Depends(require_full_access)]) -> User:
+    def dependency(request: Request, user: Annotated[User, Depends(require_full_access)]) -> User:
         if all(p.name != name for p in user.role.permissions):
+            append_entry(
+                user.login,
+                _request_ip(request),
+                "access_denied",
+                f"Missing permission {name} for {request.method} {request.url.path}",
+                "failure",
+            )
             raise ApiError(
                 status.HTTP_403_FORBIDDEN,
                 "You do not have permission for this action",
@@ -113,12 +134,13 @@ def require_permission(name: str) -> Any:
 
 
 def reject_restricted_session(
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> None:
     """Dla endpointów publicznych: bez sesji dostępne, ale nie dla sesji z wymaganą zmianą hasła."""
     try:
-        user = get_current_user(db, token)
+        user = get_current_user(request, db, token)
     except ApiError:
         return
     require_full_access(user, db)
