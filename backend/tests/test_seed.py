@@ -28,7 +28,7 @@ def test_seed_is_idempotent_and_keeps_passwords(db_session: Session) -> None:
     seed(db_session, "inne-haslo-startowe-admina", PASSWORD)
 
     assert {model: _count(db_session, model) for model in models} == counts
-    assert counts == {User: 4, Role: 4, Permission: 4, Band: 3, SecuritySettings: 1}
+    assert counts == {User: 4, Role: 4, Permission: 5, Band: 3, SecuritySettings: 1}
     assert verify_password(ADMIN_PASSWORD, _user(db_session, ADMIN_LOGIN).password_hash)
 
 
