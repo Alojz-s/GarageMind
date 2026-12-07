@@ -20,6 +20,7 @@ from app.schemas.admin import (
     UserUpdate,
 )
 from app.services.audit_log import append_entry
+from app.services.detection import check_settings_weakened
 from app.services.login_lockout import reset_lockout
 from app.services.one_time_passwords import (
     issue_one_time_password,
@@ -191,7 +192,9 @@ def update_security_settings(
     # Zmiana działa od razu, także na otwarte sesje: każde żądanie czyta ustawienia z bazy.
     settings = get_security_settings(db)
     changes: list[str] = []
-    for field, value in body.model_dump().items():
+    new_values = body.model_dump()
+    old_values = {field: getattr(settings, field) for field in new_values}
+    for field, value in new_values.items():
         old = getattr(settings, field)
         if old != value:
             changes.append(f"{field}: {old} -> {value}")
@@ -200,5 +203,11 @@ def update_security_settings(
     if changes:
         _audit(
             admin, request, "settings_change", "Security settings changed: " + "; ".join(changes)
+        )
+        check_settings_weakened(
+            old_values,
+            new_values,
+            admin.login,
+            request.client.host if request.client else None,
         )
     return SecuritySettingsResponse.model_validate(settings)
