@@ -793,3 +793,51 @@ select.app-input option {
   margin-inline: auto;
   text-align: center;
 }
+
+/* Audit log */
+.app-audit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-space-md);
+}
+
+.app-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gm-space-md);
+  margin-top: var(--gm-space-md);
+}
+
+.app-pager__info {
+  margin: 0;
+  font-size: var(--gm-size-body);
+  color: var(--gm-text-muted);
+  text-align: center;
+}
+
+.app-pager__arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--gm-text);
+  background: transparent;
+  border: 1px solid var(--gm-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.app-pager__arrow:hover:not(:disabled) {
+  border-color: var(--gm-accent);
+  color: var(--gm-accent);
+}
+
+.app-pager__arrow:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

@@ -28,8 +28,7 @@ function buildNavSections(user: Me): NavSections {
   const admin: NavItem[] = []
   if (hasPermission(user, 'users.manage')) admin.push({ to: '/admin/users', label: 'Users' })
   if (hasPermission(user, 'settings.manage')) admin.push({ to: '/admin/settings', label: 'Settings' })
-  if (admin.length > 0) admin.push({ to: '/status', label: 'System status' })
-  else app.push({ to: '/status', label: 'System status' })
+  if (hasPermission(user, 'audit.read')) admin.push({ to: '/admin/audit-log', label: 'Audit log' })
 
   return { app, admin }
 }

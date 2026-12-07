@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import PermissionRoute from './auth/PermissionRoute'
 import ProtectedRoute from './auth/ProtectedRoute'
 import Layout from './components/Layout'
+import AdminAuditLogPage from './pages/AdminAuditLogPage'
 import AdminSettingsPage from './pages/AdminSettingsPage'
 import AdminUsersPage from './pages/AdminUsersPage'
 import BandsPage from './pages/BandsPage'
@@ -11,7 +12,6 @@ import LoginPage from './pages/LoginPage'
 import NewBandPage from './pages/NewBandPage'
 import NotFoundPage from './pages/NotFoundPage'
 import PublicNotFoundPage from './pages/PublicNotFoundPage'
-import SystemStatusPage from './pages/SystemStatusPage'
 
 export const router = createBrowserRouter([
   {
@@ -28,7 +28,6 @@ export const router = createBrowserRouter([
       {
         element: <Layout />,
         children: [
-          { path: '/status', element: <SystemStatusPage /> },
           { path: '/change-password', element: <ChangePasswordPage /> },
           {
             element: <PermissionRoute permission="bands.read" />,
@@ -47,6 +46,10 @@ export const router = createBrowserRouter([
           {
             element: <PermissionRoute permission="settings.manage" />,
             children: [{ path: '/admin/settings', element: <AdminSettingsPage /> }],
+          },
+          {
+            element: <PermissionRoute permission="audit.read" />,
+            children: [{ path: '/admin/audit-log', element: <AdminAuditLogPage /> }],
           },
           { path: '*', element: <NotFoundPage /> },
         ],
