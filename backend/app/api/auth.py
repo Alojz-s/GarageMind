@@ -26,6 +26,7 @@ from app.schemas.auth import (
     PasswordPolicyResponse,
     PolicyViolation,
 )
+from app.services.audit_log import append_entry
 from app.services.canary_trap import (
     CanaryTrigger,
     fire_trap,
@@ -40,7 +41,7 @@ from app.services.one_time_passwords import (
 )
 from app.services.password_policy import MAX_PASSWORD_LENGTH, describe_policy, validate_password
 from app.services.passwords import DUMMY_PASSWORD_HASH, hash_password, verify_password
-from app.services.sessions import create_session, delete_session
+from app.services.sessions import create_session, delete_session, find_session
 from app.services.turnstile import TurnstileVerifier, check_captcha, verify_turnstile_token
 
 LOGIN_FAILED = "Incorrect username or password"
@@ -80,20 +81,41 @@ def _require_captcha(
         raise ApiError(status.HTTP_400_BAD_REQUEST, "CAPTCHA verification failed", "captcha_failed")
 
 
-def _reject_login(request: Request, db: Session, settings: Settings) -> NoReturn:
+def _reject_login(
+    request: Request,
+    db: Session,
+    settings: Settings,
+    description: str,
+    *,
+    action: str = "login_failure",
+) -> NoReturn:
     record_login_failure(db, _client_ip(request), settings.ip_login_window_minutes)
     db.commit()
+    append_entry(None, _client_ip(request), action, description, "failure")
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, LOGIN_FAILED)
 
 
 def _check_honeypot(body: LoginRequest, request: Request, db: Session, settings: Settings) -> None:
     if body.website.strip():
-        _reject_login(request, db, settings)
+        _reject_login(
+            request,
+            db,
+            settings,
+            f"Honeypot field filled in login form (attempted login: {body.login})",
+            action="honeypot_triggered",
+        )
 
 
 def _check_ip_limit(request: Request, db: Session, settings: Settings) -> None:
     if is_ip_rate_limited(db, settings, _client_ip(request)):
         db.commit()  # utrwala usunięcie starych wpisów mimo wyjątku
+        append_entry(
+            None,
+            _client_ip(request),
+            "ip_rate_limited",
+            "Login blocked: too many failed attempts from this IP address",
+            "failure",
+        )
         raise ApiError(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Too many failed login attempts from this address. Try again later.",
@@ -114,14 +136,27 @@ def _check_canary_trap(
 ) -> None:
     if is_trap_login(settings, body.login):
         fire_trap(settings, trigger)
-        _reject_login(request, db, settings)
+        _reject_login(
+            request,
+            db,
+            settings,
+            f"Login attempt on canary trap account (attempted login: {body.login})",
+            action="canary_trap_login",
+        )
 
 
-def _check_account_lock(user: User | None) -> None:
+def _check_account_lock(user: User | None, request: Request) -> None:
     if user is None:
         return
     remaining = locked_seconds(user)
     if remaining > 0:
+        append_entry(
+            user.login,
+            _client_ip(request),
+            "login_failure",
+            "Login rejected: account temporarily locked",
+            "failure",
+        )
         raise ApiError(
             status.HTTP_423_LOCKED,
             "Account temporarily locked due to too many failed login attempts",
@@ -150,40 +185,66 @@ def login(
 ) -> MeResponse:
     _check_honeypot(body, request, db, settings)
     _check_ip_limit(request, db, settings)
-    _require_captcha(settings, verifier, body.captcha_token, request)
+    try:
+        _require_captcha(settings, verifier, body.captcha_token, request)
+    except ApiError:
+        append_entry(
+            None,
+            _client_ip(request),
+            "login_failure",
+            f"CAPTCHA verification failed (attempted login: {body.login})",
+            "failure",
+        )
+        raise
     # Przed wyszukaniem konta: próby na pułapce nie zwiększają licznika i nie blokują jej.
     _check_canary_trap(body, request, db, settings, canary_trigger)
 
     user = db.scalar(select(User).where(User.login == body.login))
     if user is not None and (user.is_blocked or user.deleted_at is not None):
         user = None
-    _check_account_lock(user)
+    _check_account_lock(user, request)
     password_hash = user.password_hash if user and user.password_hash else DUMMY_PASSWORD_HASH
     password_ok = verify_password(body.password, password_hash)
     otp_ok = not password_ok and try_login_with_one_time_password(db, user, body.password)
     if user is None or not (password_ok or otp_ok):
         if user is not None:
-            register_failed_login(user, get_security_settings(db).max_failed_logins)
-        _reject_login(request, db, settings)
+            register_failed_login(
+                user, get_security_settings(db).max_failed_logins, ip=_client_ip(request)
+            )
+        _reject_login(request, db, settings, f"Failed login (attempted login: {body.login})")
 
     reset_lockout(user)
     if password_change_required(user, get_security_settings(db)):
         user.must_change_password = True
     token = create_session(db, user.id)
     db.commit()
+    append_entry(
+        user.login,
+        _client_ip(request),
+        "login_success",
+        "Login via one-time password" if otp_ok else "Login successful",
+        "success",
+    )
     response.set_cookie(SESSION_COOKIE, token, path="/", httponly=True, samesite="strict")
     return _me(db, user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
+    request: Request,
     response: Response,
     db: Annotated[Session, Depends(get_db)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> None:
     if token:
+        session = find_session(db, token)
+        session_user = db.get(User, session.user_id) if session else None
         delete_session(db, token)
         db.commit()
+        if session_user is not None:
+            append_entry(
+                session_user.login, _client_ip(request), "logout", "Manual logout", "success"
+            )
     response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
 
 
@@ -205,8 +266,16 @@ def change_password(
     settings: Annotated[Settings, Depends(get_settings)],
     verifier: Annotated[TurnstileVerifier, Depends(get_turnstile_verifier)],
 ) -> Response:
-    _require_captcha(settings, verifier, body.captcha_token, request)
+    def fail(reason: str) -> None:
+        append_entry(user.login, _client_ip(request), "password_change", reason, "failure")
+
+    try:
+        _require_captcha(settings, verifier, body.captcha_token, request)
+    except ApiError:
+        fail("Password change rejected: CAPTCHA verification failed")
+        raise
     if body.new_password != body.new_password_confirm:
+        fail("Password change rejected: confirmation does not match")
         raise ApiError(
             status.HTTP_400_BAD_REQUEST,
             "New password confirmation does not match",
@@ -217,6 +286,7 @@ def change_password(
     else:
         old_password_ok = verify_password(body.old_password, user.password_hash)
     if not old_password_ok:
+        fail("Password change rejected: current password incorrect")
         raise ApiError(
             status.HTTP_400_BAD_REQUEST, "Current password is incorrect", "invalid_old_password"
         )
@@ -224,6 +294,9 @@ def change_password(
         body.new_password, db=db, settings=get_security_settings(db), user_id=user.id
     )
     if violations:
+        fail(
+            "Password change rejected: policy violations: " + ", ".join(v.code for v in violations)
+        )
         error = PasswordPolicyErrorResponse(
             detail="New password does not meet the password policy",
             violations=[PolicyViolation(code=v.code, message=v.message) for v in violations],
@@ -236,6 +309,7 @@ def change_password(
     user.password_changed_at = datetime.now(UTC)
     user.must_change_password = False
     db.commit()
+    append_entry(user.login, _client_ip(request), "password_change", "Password changed", "success")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
