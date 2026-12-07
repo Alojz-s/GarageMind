@@ -20,6 +20,9 @@ PASSWORD = "haslo-uzytkownikow-testowych"
 NEW_PASSWORD = "zupelnie-nowe-haslo-po-zmianie"
 LOGIN_FAILED = {"detail": "Incorrect username or password"}
 
+AUDIT_TEST_KEY = "test-only-audit-hmac-key"
+os.environ["AUDIT_HMAC_KEY"] = AUDIT_TEST_KEY
+
 if not (ROOT_DIR / ".env").exists():
     os.environ.setdefault(
         "DATABASE_URL", "postgresql+psycopg://keygate:keygate@localhost:5432/keygate"
@@ -48,6 +51,17 @@ def _create_test_database_if_missing() -> None:
                 connection.execute(text(f'CREATE DATABASE "{TEST_DATABASE_NAME}"'))
     finally:
         server_engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def audit_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Every test writes its audit log to a temp file with the fixed test key."""
+    path = tmp_path / "audit_log.csv"
+    monkeypatch.setenv("AUDIT_LOG_PATH", str(path))
+    monkeypatch.setenv("AUDIT_HMAC_KEY", AUDIT_TEST_KEY)
+    get_settings.cache_clear()
+    yield path
+    get_settings.cache_clear()
 
 
 @pytest.fixture(scope="session")

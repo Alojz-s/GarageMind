@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     ip_login_max_failures: int = 20
     ip_login_window_minutes: int = 15
 
+    # Security audit log: append-only CSV with an HMAC-SHA256 chain. No switch to disable it.
+    # Default path is outside the repository (sibling "data" directory).
+    audit_log_path: Path = ROOT_DIR.parent / "data" / "audit_log.csv"
+    audit_hmac_key: SecretStr
+    audit_field_max_length: int = 1000
+
     # Wymagane tylko przez scripts/seed.py.
     admin_initial_password: SecretStr | None = None
     seed_user_password: SecretStr | None = None
